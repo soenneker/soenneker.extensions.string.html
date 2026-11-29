@@ -46,8 +46,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.AngleSharp.Parser" Version="11.0.140" />
+        <PackageReference Include="Soenneker.AngleSharp.Parser" Version="11.0.142" />
         <PackageReference Include="Soenneker.Extensions.Spans.ReadOnly.Chars.Html" Version="11.0.129" />
-        <PackageReference Include="Soenneker.Extensions.String" Version="11.0.824" />
+        <PackageReference Include="Soenneker.Extensions.String" Version="11.0.826" />
 </ItemGroup>
 </Project>
