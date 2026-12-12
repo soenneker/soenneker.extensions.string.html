@@ -381,7 +381,8 @@ public static class HtmlStringExtension
     {
         EnsureBlankLine(ref sb);
         sb.AppendLine("```");
-        sb.AppendLine(element.TextContent.Trim());
+        sb.Append(element.TextContent.AsSpan().Trim());
+        sb.AppendLine();
         sb.AppendLine("```");
         EnsureBlankLine(ref sb);
     }
@@ -396,22 +397,18 @@ public static class HtmlStringExtension
 
     private static void AppendCollapsedText(ref PooledStringBuilder sb, string text)
     {
-        if (text.IsNullOrWhiteSpace())
+        ReadOnlySpan<char> textSpan = text.AsSpan().TrimStart();
+        if (textSpan.IsEmpty)
             return;
-
-        ReadOnlySpan<char> textSpan = text.AsSpan();
-        var first = 0;
-        while (first < textSpan.Length && char.IsWhiteSpace(textSpan[first]))
-            first++;
 
         ReadOnlySpan<char> current = sb.AsSpan();
         bool needsSpace = current.Length > 0 && !char.IsWhiteSpace(current[^1]) &&
                           !IsMarkdownOpeningPunctuation(current[^1]);
 
-        if (needsSpace && !IsMarkdownClosingPunctuation(textSpan[first]))
+        if (needsSpace && !IsMarkdownClosingPunctuation(textSpan[0]))
             sb.Append(' ');
 
-        var position = first;
+        var position = 0;
         var wroteToken = false;
 
         while (position < textSpan.Length)
