@@ -43,16 +43,18 @@ public static class HtmlStringExtension
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>A string containing the Markdown representation of the input HTML. Returns null if the input is null.</returns>
     [Pure]
-    public static async ValueTask<string?> ToMarkdownFromHtml(this string? html,
+    public static ValueTask<string?> ToMarkdownFromHtml(this string? html,
         CancellationToken cancellationToken = default)
     {
-        if (html.IsNullOrWhiteSpace())
-            return html;
-
         // Optional fast-fail: if it doesn't even resemble HTML, skip conversion.
-        if (!html.AsSpan().LooksLikeHtml())
-            return html;
+        if (html is null || !html.AsSpan().LooksLikeHtml())
+            return new ValueTask<string?>(html);
 
+        return ToMarkdownFromHtmlAsync(html, cancellationToken);
+    }
+
+    private static async ValueTask<string?> ToMarkdownFromHtmlAsync(string html, CancellationToken cancellationToken)
+    {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         return ToMarkdownFromHtmlCore(html, parser);
     }
@@ -83,15 +85,17 @@ public static class HtmlStringExtension
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>The formatted HTML string, or null if the input was null or whitespace.</returns>
     [Pure]
-    public static async ValueTask<string?> FormatAsHtml(this string? html,
+    public static ValueTask<string?> FormatAsHtml(this string? html,
         CancellationToken cancellationToken = default)
     {
-        if (html.IsNullOrWhiteSpace())
-            return html;
+        if (html is null || !html.AsSpan().LooksLikeHtml())
+            return new ValueTask<string?>(html);
 
-        if (!html.AsSpan().LooksLikeHtml())
-            return html;
+        return FormatAsHtmlAsync(html, cancellationToken);
+    }
 
+    private static async ValueTask<string?> FormatAsHtmlAsync(string html, CancellationToken cancellationToken)
+    {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
         using var sw = new StringWriter(new StringBuilder(html.Length), CultureInfo.InvariantCulture);
@@ -110,15 +114,20 @@ public static class HtmlStringExtension
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>A string containing the plain text extracted from the HTML input. Returns null if the input is null.</returns>
     [Pure]
-    public static async ValueTask<string?> StripTagsFromHtml(this string? html,
+    public static ValueTask<string?> StripTagsFromHtml(this string? html,
         CancellationToken cancellationToken = default)
     {
         if (html.IsNullOrWhiteSpace())
-            return html;
+            return new ValueTask<string?>(html);
 
         if (!html.AsSpan().LooksLikeHtml())
-            return html.Trim();
+            return new ValueTask<string?>(html.Trim());
 
+        return StripTagsFromHtmlAsync(html, cancellationToken);
+    }
+
+    private static async ValueTask<string?> StripTagsFromHtmlAsync(string html, CancellationToken cancellationToken)
+    {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
 
@@ -157,14 +166,16 @@ public static class HtmlStringExtension
     /// <returns>A minified version of the input HTML string, or the original value if the input is null, whitespace, or does not
     /// resemble HTML.</returns>
     [Pure]
-    public static async ValueTask<string?> MinifyHtml(this string? html, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> MinifyHtml(this string? html, CancellationToken cancellationToken = default)
     {
-        if (html.IsNullOrWhiteSpace())
-            return html;
+        if (html is null || !html.AsSpan().LooksLikeHtml())
+            return new ValueTask<string?>(html);
 
-        if (!html.AsSpan().LooksLikeHtml())
-            return html;
+        return MinifyHtmlAsync(html, cancellationToken);
+    }
 
+    private static async ValueTask<string?> MinifyHtmlAsync(string html, CancellationToken cancellationToken)
+    {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
         using var sw = new StringWriter(new StringBuilder(html.Length), CultureInfo.InvariantCulture);
@@ -182,16 +193,21 @@ public static class HtmlStringExtension
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>true if an element with the specified tag name is found in the HTML string; otherwise, false.</returns>
     [Pure]
-    public static async ValueTask<bool> HasHtmlElement(this string? html, string tagName,
+    public static ValueTask<bool> HasHtmlElement(this string? html, string tagName,
         CancellationToken cancellationToken = default)
     {
         if (html.IsNullOrWhiteSpace() || tagName.IsNullOrWhiteSpace())
-            return false;
+            return new ValueTask<bool>(false);
 
         // Cheap pre-check to avoid parsing most of the time.
         if (!html.AsSpan().ContainsOpenTag(tagName.AsSpan()))
-            return false;
+            return new ValueTask<bool>(false);
 
+        return HasHtmlElementAsync(html, tagName, cancellationToken);
+    }
+
+    private static async ValueTask<bool> HasHtmlElementAsync(string html, string tagName, CancellationToken cancellationToken)
+    {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
 
