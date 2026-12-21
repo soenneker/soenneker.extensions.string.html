@@ -1,3 +1,4 @@
+using AngleSharp;
 using AngleSharp.Dom;
 using AngleSharp.Html;
 using AngleSharp.Html.Dom;
@@ -8,10 +9,7 @@ using Soenneker.Extensions.ValueTask;
 using Soenneker.Utils.PooledStringBuilders;
 using System;
 using System.Diagnostics.Contracts;
-using System.Globalization;
-using System.IO;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using AngleSharpContextType = Soenneker.AngleSharp.Parser.Enums.AngleSharpContextType;
@@ -24,7 +22,8 @@ namespace Soenneker.Extensions.String.Html;
 /// </summary>
 public static class HtmlStringExtension
 {
-    private static readonly PrettyMarkupFormatter _prettyFormatter = new();
+    [ThreadStatic]
+    private static PrettyMarkupFormatter? _prettyFormatter;
     private static readonly AngleSharpParser _angleSharpParser = new();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -62,11 +61,27 @@ public static class HtmlStringExtension
     private static string ToMarkdownFromHtmlCore(string html, HtmlParser parser)
     {
         IHtmlDocument document = parser.ParseDocument(html);
+        IElement root = document.Body ?? document.DocumentElement;
+        // A lone paragraph or plain container adds no Markdown after boundary whitespace is removed.
+        if (root.ChildNodes is { Length: 1 } children)
+        {
+            INode child = children[0];
+            if (child is IElement { LocalName: "p" or "div" or "span" } && child.ChildNodes is { Length: 1 } items)
+                child = items[0];
+
+            if (child is IText text)
+            {
+                string data = text.Data;
+                if (IsNormalizedText(data.AsSpan().Trim()))
+                    return data.Trim();
+            }
+        }
+
         var sb = new PooledStringBuilder(html.Length);
 
         try
         {
-            AppendMarkdown(document.Body ?? document.DocumentElement, ref sb, 0);
+            AppendMarkdown(root, ref sb, 0);
             return NormalizeMarkdown(ref sb);
         }
         catch
@@ -98,9 +113,12 @@ public static class HtmlStringExtension
     {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
-        using var sw = new StringWriter(new StringBuilder(html.Length), CultureInfo.InvariantCulture);
-        document.ToHtml(sw, _prettyFormatter);
-        return sw.ToString();
+        // PrettyMarkupFormatter tracks indentation. Reuse it only during synchronous serialization.
+        PrettyMarkupFormatter formatter = _prettyFormatter ?? new PrettyMarkupFormatter();
+        _prettyFormatter = null;
+        string result = document.ToHtml(formatter);
+        _prettyFormatter = formatter;
+        return result;
     }
 
     /// <summary>
@@ -178,9 +196,7 @@ public static class HtmlStringExtension
     {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
-        using var sw = new StringWriter(new StringBuilder(html.Length), CultureInfo.InvariantCulture);
-        document.ToHtml(sw, HtmlMarkupFormatter.Instance); // compact formatter
-        return sw.ToString();
+        return document.ToHtml(HtmlMarkupFormatter.Instance);
     }
 
     /// <summary>
@@ -211,10 +227,37 @@ public static class HtmlStringExtension
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
 
-        foreach (IElement element in document.All)
+        return ContainsElement(document, tagName, 0);
+    }
+
+    private static bool ContainsElement(INode parent, string tagName, int depth)
+    {
+        INodeList children = parent.ChildNodes;
+        for (int i = 0; i < children.Length; i++)
         {
+            if (children[i] is not IElement element)
+                continue;
+
             if (element.LocalName.Equals(tagName, StringComparison.OrdinalIgnoreCase))
                 return true;
+
+            if (!element.HasChildNodes)
+                continue;
+
+            if (depth < 64)
+            {
+                if (ContainsElement(element, tagName, depth + 1))
+                    return true;
+            }
+            else
+            {
+                // Keep stack usage bounded for deeply nested markup.
+                foreach (IElement descendant in element.GetElementsByTagName("*"))
+                {
+                    if (descendant.LocalName.Equals(tagName, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+            }
         }
 
         return false;
@@ -222,8 +265,10 @@ public static class HtmlStringExtension
 
     private static void AppendMarkdown(INode node, ref PooledStringBuilder sb, int listDepth)
     {
-        foreach (INode child in node.ChildNodes)
+        INodeList children = node.ChildNodes;
+        for (int i = 0; i < children.Length; i++)
         {
+            INode child = children[i];
             if (child is IText text)
             {
                 AppendCollapsedText(ref sb, text.Data);
@@ -317,9 +362,10 @@ public static class HtmlStringExtension
         EnsureBlankLine(ref sb);
         var index = 1;
 
-        foreach (IElement item in element.Children)
+        INodeList children = element.ChildNodes;
+        for (int i = 0; i < children.Length; i++)
         {
-            if (!item.TagName.Equals("li", StringComparison.OrdinalIgnoreCase))
+            if (children[i] is not IElement item || !item.LocalName.Equals("li", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             sb.Append(' ', listDepth * 2);
@@ -424,27 +470,33 @@ public static class HtmlStringExtension
         if (needsSpace && !IsMarkdownClosingPunctuation(textSpan[0]))
             sb.Append(' ');
 
-        var position = 0;
-        var wroteToken = false;
-
-        while (position < textSpan.Length)
+        textSpan = textSpan.TrimEnd();
+        if (textSpan.Length >= 16 && IsNormalizedText(textSpan))
         {
-            while (position < textSpan.Length && char.IsWhiteSpace(textSpan[position]))
-                position++;
-
-            if (position >= textSpan.Length)
-                break;
-
-            int tokenStart = position;
-            while (position < textSpan.Length && !char.IsWhiteSpace(textSpan[position]))
-                position++;
-
-            if (wroteToken)
-                sb.Append(' ');
-
-            sb.Append(textSpan[tokenStart..position]);
-            wroteToken = true;
+            sb.Append(textSpan);
+            return;
         }
+
+        Span<char> destination = sb.AppendSpan(textSpan.Length);
+        int written = 0;
+        for (int i = 0; i < textSpan.Length; i++)
+        {
+            char c = textSpan[i];
+            if (char.IsWhiteSpace(c))
+            {
+                c = ' ';
+                while (i + 1 < textSpan.Length && char.IsWhiteSpace(textSpan[i + 1]))
+                    i++;
+            }
+            destination[written++] = c;
+        }
+        if (written < destination.Length)
+            sb.Shrink(destination.Length - written);
+    }
+
+    private static bool IsNormalizedText(ReadOnlySpan<char> text)
+    {
+        return !text.ContainsAnyExceptInRange(' ', '~') && !text.Contains("  ", StringComparison.Ordinal);
     }
 
     private static string NormalizeMarkdown(ref PooledStringBuilder sb)
