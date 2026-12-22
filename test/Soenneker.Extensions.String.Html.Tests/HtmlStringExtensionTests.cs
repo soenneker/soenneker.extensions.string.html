@@ -37,4 +37,19 @@ public class HtmlStringExtensionTests : UnitTest
             await Assert.That(formatted).IsEqualTo(expected.Replace("item", label));
         });
     }
+
+    [Test]
+    public async System.Threading.Tasks.Task Simple_text_preserves_strip_spacing_and_collapses_markdown_spacing()
+    {
+        const string html = "<span>  First\t second\nthird  </span>";
+        await Assert.That(await html.HasHtmlElement("SPAN")).IsTrue();
+        await Assert.That(await "<p>a &amp; b</p>".HasHtmlElement("P")).IsTrue();
+        await Assert.That(await "<div><p>text</p></div>".HasHtmlElement("p")).IsTrue();
+        await Assert.That(await "<p>a\uFFFFz</p>".StripTagsFromHtml()).IsEqualTo("a\uFFFDz");
+        await Assert.That(await "<p>a\uFFFFz</p>".ToMarkdownFromHtml()).IsEqualTo("a\uFFFDz");
+        await Assert.That(await html.StripTagsFromHtml()).IsEqualTo("First\t second\nthird");
+        await Assert.That(await html.ToMarkdownFromHtml()).IsEqualTo("First second third");
+        await Assert.That(await "<p>a &amp; b</p>".ToMarkdownFromHtml()).IsEqualTo("a & b");
+        await Assert.That(await "<div>plain <b>bold</b></div>".ToMarkdownFromHtml()).IsEqualTo("plain**bold**");
+    }
 }

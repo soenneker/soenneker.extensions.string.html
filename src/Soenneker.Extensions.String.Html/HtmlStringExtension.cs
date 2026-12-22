@@ -58,8 +58,45 @@ public static class HtmlStringExtension
         return ToMarkdownFromHtmlCore(html, parser);
     }
 
+    private static bool TryGetSimpleText(string html, out ReadOnlySpan<char> text)
+    {
+        ReadOnlySpan<char> span = html;
+        if (span.StartsWith("<p>") && span.EndsWith("</p>"))
+            text = span[3..^4];
+        else if (span.StartsWith("<div>") && span.EndsWith("</div>"))
+            text = span[5..^6];
+        else if (span.StartsWith("<span>") && span.EndsWith("</span>"))
+            text = span[6..^7];
+        else
+        {
+            text = default;
+            return false;
+        }
+
+        // The parser handles nested markup, character references, line endings, nulls and U+FFFF.
+        return !text.ContainsAny("<&\r\0\uffff");
+    }
+
     private static string ToMarkdownFromHtmlCore(string html, HtmlParser parser)
     {
+        if (TryGetSimpleText(html, out ReadOnlySpan<char> simple))
+        {
+            simple = simple.Trim();
+            if (IsNormalizedText(simple))
+                return simple.ToString();
+
+            var buffer = new PooledStringBuilder(simple.Length);
+            try
+            {
+                AppendCollapsedText(ref buffer, simple);
+                return buffer.ToString();
+            }
+            finally
+            {
+                buffer.Dispose();
+            }
+        }
+
         IHtmlDocument document = parser.ParseDocument(html);
         IElement root = document.Body ?? document.DocumentElement;
         // A lone paragraph or plain container adds no Markdown after boundary whitespace is removed.
@@ -147,6 +184,9 @@ public static class HtmlStringExtension
     private static async ValueTask<string?> StripTagsFromHtmlAsync(string html, CancellationToken cancellationToken)
     {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
+        if (!cancellationToken.IsCancellationRequested && TryGetSimpleText(html, out ReadOnlySpan<char> simple))
+            return simple.Trim().ToString();
+
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
 
         // Trim() allocates only if needed.
@@ -225,6 +265,13 @@ public static class HtmlStringExtension
     private static async ValueTask<bool> HasHtmlElementAsync(string html, string tagName, CancellationToken cancellationToken)
     {
         HtmlParser parser = await GetParser(cancellationToken).NoSync();
+        // At the start of a document these tags always create a body element, regardless of their content.
+        if (!cancellationToken.IsCancellationRequested &&
+            (html.StartsWith("<p>", StringComparison.Ordinal) && tagName.Equals("p", StringComparison.OrdinalIgnoreCase) ||
+             html.StartsWith("<div>", StringComparison.Ordinal) && tagName.Equals("div", StringComparison.OrdinalIgnoreCase) ||
+             html.StartsWith("<span>", StringComparison.Ordinal) && tagName.Equals("span", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
         IHtmlDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
 
         return ContainsElement(document, tagName, 0);
@@ -457,9 +504,9 @@ public static class HtmlStringExtension
         sb.Append(marker);
     }
 
-    private static void AppendCollapsedText(ref PooledStringBuilder sb, string text)
+    private static void AppendCollapsedText(ref PooledStringBuilder sb, scoped ReadOnlySpan<char> text)
     {
-        ReadOnlySpan<char> textSpan = text.AsSpan().TrimStart();
+        ReadOnlySpan<char> textSpan = text.TrimStart();
         if (textSpan.IsEmpty)
             return;
 
